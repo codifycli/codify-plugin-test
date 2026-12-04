@@ -16,20 +16,31 @@ export interface SpawnOptions {
   env?: Record<string, unknown>,
   interactive?: boolean,
   requiresRoot?: boolean,
+  // Plugins send it for commands that run sudo themselves (ex: the Homebrew installer). Tests run with passwordless
+  // sudo, so the command runs as is
+  requiresSudoAskpass?: boolean,
   stdin?: boolean,
   throws?: boolean,
+  timeout?: number,
+  // Forces the terminal width to 10_000 so output isn't wrapped. On by default: tests parse the output
+  disableWrapping?: boolean,
 }
 
 export function testSpawn(cmd: string, options?: SpawnOptions): Promise<SpawnResult> {
-  return spawnSafe(cmd, { interactive: true, ...options,  });
+  return spawnSafe(cmd, { interactive: true, ...options });
 }
 
+/**
+ * Runs a command in a pty, like the CLI does for the commands plugins request (`src/utils/spawn.ts` in the CLI).
+ * Output is printed as the lines a terminal would end up showing (no line per spinner frame), except with `stdin`:
+ * then the command has the terminal and gets the output as is.
+ */
 export function spawnSafe(cmd: string, options?: SpawnOptions): Promise<SpawnResult> {
   if (cmd.toLowerCase().includes('sudo')) {
     throw new Error('Command must not include sudo')
   }
 
-  console.log(`Running command: ${options?.requiresRoot ? 'sudo' : ''} ${cmd}` + (options?.cwd ? `(${options?.cwd})` : ''))
+  console.log(`Running command: ${options?.requiresRoot ? 'sudo ' : ''}${cmd}` + (options?.cwd ? ` (${options?.cwd})` : ''))
 
   return new Promise((resolve, reject) => {
     const output: string[] = [];
@@ -43,25 +54,27 @@ export function spawnSafe(cmd: string, options?: SpawnOptions): Promise<SpawnRes
       COMMAND_MODE: 'unix2003',
       COLORTERM: 'truecolor',
       ...historyIgnore
-    }
+    } as unknown as Record<string, string>;
 
-    // Initial terminal dimensions
-    const initialCols = 10_000; // Set to a large value to prevent wrapping
-    const initialRows = process.stdout.rows ?? 24;
+    const disableWrapping = options?.disableWrapping ?? true;
+    const columns = () => disableWrapping ? 10_000 : process.stdout.columns ?? 80;
 
-    const command = options?.requiresRoot ? `sudo ${cmd}` : cmd;
+    // zsh autocorrect prompts (e.g. "zsh: correct 'config' to '.config' [nyae]?") will hang
+    // the pty waiting for interactive input. Can't be disabled via env var; must unset the options explicitly.
+    const disableAutocorrect = ShellUtils.getShell() === Shell.ZSH ? 'unsetopt CORRECT CORRECT_ALL 2>/dev/null; ' : '';
+    const command = options?.requiresRoot
+      ? `sudo -E ${ShellUtils.getDefaultShell()} ${options?.interactive ? '-i' : ''} -c "${(disableAutocorrect + cmd).replaceAll('"', '\\"')}"`
+      : `${disableAutocorrect}${cmd}`;
     const args = options?.interactive ? ['-i', '-c', command] : ['-c', command]
 
     // Run the command in a pty for interactivity
     const mPty = pty.spawn(ShellUtils.getDefaultShell(), args, {
-      ...options,
-      cols: initialCols,
-      rows: initialRows,
-      env
+      cwd: options?.cwd,
+      cols: columns(),
+      rows: process.stdout.rows ?? 24,
+      env,
     });
 
-    // Shown as the lines a terminal would end up showing (sudo apt-get, brew: no line per spinner frame), except
-    // when the user types into the command (stdin): then the terminal gets the output as is
     const lines = options?.stdin ? undefined : new TerminalLines();
     const print = (text: string[]) => {
       if (text.length > 0) {
@@ -79,35 +92,51 @@ export function spawnSafe(cmd: string, options?: SpawnOptions): Promise<SpawnRes
       output.push(data.toString());
     })
 
-
-    const stdinListener = (data: any) => {
-      // console.log('stdinListener', data);
-      mPty.write(data.toString());
+    const resizeListener = () => {
+      mPty.resize(columns(), process.stdout.rows ?? 24);
     }
 
+    const stdinListener = (data: Buffer | string) => {
+      mPty.write(data.toString('binary'));
+    }
+
+    process.stdout.on('resize', resizeListener);
     if (options?.stdin) {
       process.stdin.on('data', stdinListener)
     }
 
-    mPty.onExit((result) => {
-      if (lines) {
-        print([lines.flush()].filter(Boolean));
-      }
+    let timer: NodeJS.Timeout | undefined;
+    let timedOut = false;
+    if (options?.timeout) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        mPty.kill();
+      }, options.timeout);
+    }
 
+    mPty.onExit((exit) => {
+      clearTimeout(timer);
+      process.stdout.off('resize', resizeListener);
       if (options?.stdin) {
         process.stdin.off('data', stdinListener);
       }
 
-      const raw = stripAnsi(output.join('')).replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+      if (lines) {
+        print([lines.flush()].filter(Boolean));
+      }
 
-      if (options?.throws && result.exitCode !== 0) {
-        reject(new Error(raw));
+      // node-pty reports exitCode 0 for a command killed by a signal: use the shell's 128 + n
+      const exitCode = timedOut ? -1 : (exit.signal ? 128 + exit.signal : exit.exitCode);
+      const raw = stripAnsi(output.join('')).replaceAll('\r\n', '\n').replaceAll('\r', '\n').trim();
+
+      if (options?.throws && exitCode !== 0) {
+        reject(new Error(timedOut ? `Command timed out after ${options.timeout}ms: ${cmd}\n${raw}` : raw));
         return;
       }
 
       resolve({
-        status: result.exitCode === 0 ? SpawnStatus.SUCCESS : SpawnStatus.ERROR,
-        exitCode: result.exitCode,
+        status: exitCode === 0 ? SpawnStatus.SUCCESS : SpawnStatus.ERROR,
+        exitCode,
         data: raw,
       })
     })

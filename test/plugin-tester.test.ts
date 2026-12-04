@@ -6,7 +6,8 @@ import deepMatches from 'lodash.matches';
 import differenceWith from 'lodash.differencewith';
 import { PluginProcess } from '../src/plugin-process';
 import * as fs from 'node:fs';
-import { ResourceOs } from '@codifycli/schemas';
+import { LinuxDistro, ResourceOs } from '@codifycli/schemas';
+import { getLinuxDistro } from '../src/utils.js';
 
 const pluginPath = path.join(__dirname, './test-plugin.ts');
 
@@ -313,6 +314,41 @@ describe('Plugin tester integration tests', () => {
       try { fs.rmSync('test-destroy-2') } catch (e) {}
     }
   })
+
+  it('Uninstalls when a test fails, and keeps the error of the test', { timeout: 300000 }, async () => {
+    const configs = [{ type: 'test-destroy', propA: 'a', propB: 10 }, { type: 'test-destroy', propA: 'b', propB: 10 }];
+    try {
+      await expect(PluginTester.fullTest(pluginPath, configs.slice(0, 1), {
+        validateApply() {
+          expect(fs.existsSync('/tmp/test-destroy')).to.be.true;
+          throw new Error('Apply assertion failed');
+        },
+      })).rejects.toThrowError('Apply assertion failed');
+
+      expect(fs.existsSync('/tmp/test-destroy')).to.be.false;
+    } finally {
+      try { fs.rmSync('/tmp/test-destroy'); } catch (e) {}
+    }
+
+    // The caller's configs aren't changed (names are only added to copies)
+    expect(configs.every((c) => !('name' in c))).to.be.true;
+  });
+
+  it('Can filter out unsupported configs based on distro', { timeout: 300000 }, async () => {
+    await PluginTester.fullTest(pluginPath, [{
+      type: 'windows-only',
+      os: [ResourceOs.LINUX],
+      distro: [LinuxDistro.ARCH, LinuxDistro.FEDORA],
+    }], {
+      skipUninstall: true,
+      skipImport: true,
+      validatePlan(plan) {
+        if (getLinuxDistro() !== LinuxDistro.ARCH && getLinuxDistro() !== LinuxDistro.FEDORA) {
+          expect(plan.length).to.eq(0);
+        }
+      }
+    });
+  });
 
   it('Can filter out unsupported configs based on OS', { timeout: 300000 }, async () => {
       await PluginTester.fullTest(pluginPath, [{
