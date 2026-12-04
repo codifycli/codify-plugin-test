@@ -40,8 +40,10 @@ npx vitest --grep "pattern"
 - `fullTest()`: Executes complete plugin lifecycle (validate → plan → apply → import → modify → destroy)
 - `install()`: Tests only installation flow (validate → plan → apply)
 - `uninstall()`: Tests destroy operations
-- Automatically filters configs by OS using `ResourceConfig.os` field
-- Handles multiple configs by adding unique names when needed
+- Automatically filters configs (and `prerequisites`, `testModify.modifiedConfigs`) by `os` and `distro`, like the CLI
+- Uninstall runs even when a phase fails (the test's error is kept; `validateDestroy` only runs for passing tests)
+- Handles multiple configs by adding unique names (to copies: the caller's configs aren't changed)
+- Validates the `exampleConfigs` of the tested types; example resources of other plugins are skipped
 
 **PluginProcess** (`src/plugin-process.ts`)
 - Manages individual plugin process lifecycle
@@ -53,9 +55,10 @@ npx vitest --grep "pattern"
 
 **Spawn Utilities** (`src/spawn.ts`)
 - `testSpawn()`: Execute commands interactively in PTY (for testing)
-- `spawnSafe()`: Low-level command execution with security checks
-- Blocks direct `sudo` usage (must use `requiresRoot` option)
-- Strips ANSI codes from output
+- `spawnSafe()`: Low-level command execution with security checks, kept close to the CLI's `src/utils/spawn.ts`
+- Blocks direct `sudo` usage (must use `requiresRoot` option, which runs the whole command in `sudo -E <shell> -c`). Tests run with passwordless sudo, so `requiresSudoAskpass` needs nothing
+- Strips ANSI codes from output; doesn't wrap (10,000 columns) unless `disableWrapping: false`
+- Disables zsh autocorrect prompts, follows terminal resizes, `timeout` (exit code -1), killed by a signal = 128 + n
 - Supports stdin passthrough, custom env vars, cwd
 
 **TestUtils** (`src/test-utils.ts`)
@@ -72,7 +75,8 @@ npx vitest --grep "pattern"
 4. `PluginProcess` intercepts requests, executes via `spawnSafe()`, sends response
 5. Plugin completes and sends final response matching original `requestId`
 6. Plugins on plugin-core >= 2.3.0 send their stdout as `output { data }` messages (in order with the other messages); older plugins write to the stdout pipe. `PluginProcess` prints both through `TerminalLines` (`src/terminal-lines.ts`, a copy of the CLI's): the lines a terminal would end up showing, so spinners and progress bars (brew, apt, npm, curl) print one line instead of one per redraw. The last line of a command without a newline is printed on `command_finished` (or when the plugin exits). `command_started` is ignored
-7. Errors (plugin-core >= 2.0 sends `{ errorType, message, data }`) reject with an `Error` of that message, with `errorType` and `data` on it
+7. Errors (plugin-core >= 2.0 sends `{ errorType, message, data }`) reject with an `Error` whose message is `[errorType] message` plus the data under `Details:`, with `errorType` and `data` on it. Older plugins send a string, used as the message as is
+8. `spawnSafe()` (commands run for plugins and `testSpawn`) prints its output through `TerminalLines` too, except with `stdin: true`
 
 ### Plugin Testing Pattern
 
@@ -99,13 +103,13 @@ await PluginTester.fullTest('/path/to/plugin', configs, {
 });
 ```
 
-### OS Filtering
+### OS and Distro Filtering
 
-Tests automatically filter configs by OS:
+Tests automatically filter configs by OS and Linux distribution (`appliesToCurrentPlatform()` in `src/utils.ts`):
 - Configs with `os: [ResourceOs.MACOS]` only run on macOS
 - Configs with `os: [ResourceOs.LINUX]` only run on Linux
-- No `os` field means runs on all platforms
-- Implemented in `PluginTester.fullTest()` using `getPlatformOs()`
+- Configs with `distro: [...]` only run on those distributions (`debian-based` / `rpm-based` match their families). Ignored on macOS and when the distribution is unknown
+- No `os` / `distro` field means runs on all platforms
 
 ## Key Technical Details
 

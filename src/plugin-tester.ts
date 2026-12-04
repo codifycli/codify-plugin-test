@@ -8,7 +8,7 @@ import chalk from 'chalk';
 import unionBy from 'lodash.unionby';
 
 import { PluginProcess } from './plugin-process.js';
-import { getPlatformOs, splitUserConfig } from './utils.js';
+import { appliesToCurrentPlatform, splitUserConfig } from './utils.js';
 
 export interface FullTestOptions {
   skipUninstall?: boolean,
@@ -33,7 +33,8 @@ export class PluginTester {
     configs: ResourceConfig[],
     options?: FullTestOptions,
   ): Promise<void> {
-    configs = configs.filter((c) => !c.os || c.os.includes(getPlatformOs()));
+    configs = configs.filter((c) => appliesToCurrentPlatform(c));
+    const modifiedConfigs = options?.testModify?.modifiedConfigs.filter((c) => appliesToCurrentPlatform(c));
     const ids = configs
       .map((c) => `${c.type}${c.name ? `.${c.name}` : ''}`)
       .join(', ')
@@ -45,47 +46,61 @@ export class PluginTester {
       await this.ensurePrerequisites(pluginPath, options.prerequisites);
     }
 
-    const plugin = new PluginProcess(pluginPath);
-
+    // Uninstall also runs when a phase fails, so a failed test doesn't leave resources installed for the next one
+    let failed = false;
     try {
-      await this.initializeAndValidate(plugin, configs);
-      
-      await this.validateExampleAndDefaultConfigs(plugin, configs);
+      const plugin = new PluginProcess(pluginPath);
 
-      console.info(chalk.cyan('Testing plan...'))
-      const plans = await this.planConfigs(plugin, configs);
+      try {
+        const resourceTypes = await this.initializeAndValidate(plugin, configs);
 
-      if (options?.validatePlan) {
-        await options.validatePlan(plans);
+        await this.validateExampleAndDefaultConfigs(plugin, configs, resourceTypes);
+
+        console.info(chalk.cyan('Testing plan...'))
+        const plans = await this.planConfigs(plugin, configs);
+
+        if (options?.validatePlan) {
+          await options.validatePlan(plans);
+        }
+
+        console.info(chalk.cyan('Testing apply...'))
+        await this.applyPlans(plugin, plans);
+
+        if (options?.validateApply) {
+          await options.validateApply(plans);
+        }
+      } finally {
+        plugin.kill();
       }
 
-      console.info(chalk.cyan('Testing apply...'))
-      await this.applyPlans(plugin, plans);
-
-      if (options?.validateApply) {
-        await options.validateApply(plans);
+      if (!options?.skipImport) {
+        await this.runImportPhase(pluginPath, configs, options?.validateImport);
       }
+
+      if (options?.testModify && modifiedConfigs) {
+        await this.runModifyPhase(pluginPath, { ...options.testModify, modifiedConfigs });
+      }
+    } catch (error) {
+      failed = true;
+      throw error;
     } finally {
-      plugin.kill();
-    }
+      if (!skipUninstall) {
+        // We need to add unique names to multiple configs with the same type or else it breaks the unionBy below.
+        const configsWithNames = this.addNamesToConfigs(configs);
+        const modifiedConfigsWithNames = this.addNamesToConfigs(modifiedConfigs ?? [])
 
-    if (!options?.skipImport) {
-      await this.runImportPhase(pluginPath, configs, options?.validateImport);
-    }
+        const id = (config: ResourceConfig) => config.type + (config.name ? `.${config.name}` : '')
 
-    if (options?.testModify) {
-      await this.runModifyPhase(pluginPath, options.testModify);
-    }
-
-    if (!skipUninstall) {
-      // We need to add unique names to multiple configs with the same type or else it breaks the unionBy below.
-      const configsWithNames = this.addNamesToConfigs(configs);
-      const modifiedConfigs = this.addNamesToConfigs(options?.testModify?.modifiedConfigs ?? [])
-
-      const id = (config: ResourceConfig) => config.type + (config.name ? `.${config.name}` : '')
-
-      const configsToDestroy = unionBy(modifiedConfigs, configsWithNames, id);
-      await this.uninstall(pluginPath, configsToDestroy.toReversed(), options);
+        const configsToDestroy = unionBy(modifiedConfigsWithNames, configsWithNames, id);
+        try {
+          // validateDestroy only checks a test that succeeded
+          await this.uninstall(pluginPath, configsToDestroy.toReversed(), failed ? undefined : options);
+        } catch (error) {
+          // Don't hide the error that failed the test
+          if (!failed) throw error;
+          console.error(chalk.red(`Uninstall after the failed test also failed: ${error}`));
+        }
+      }
     }
   }
 
@@ -145,7 +160,7 @@ export class PluginTester {
   }
 
   private static async ensurePrerequisites(pluginPath: string, prerequisites: ResourceConfig[]): Promise<void> {
-    prerequisites = prerequisites.filter((c) => !c.os || c.os.includes(getPlatformOs()));
+    prerequisites = prerequisites.filter((c) => appliesToCurrentPlatform(c));
     if (prerequisites.length === 0) return;
 
     const ids = prerequisites.map((c) => `${c.type}${c.name ? `.${c.name}` : ''}`).join(', ');
@@ -197,7 +212,8 @@ export class PluginTester {
     }
   }
 
-  private static async initializeAndValidate(plugin: PluginProcess, configs: ResourceConfig[]): Promise<void> {
+  /** Returns the resource types of the plugin */
+  private static async initializeAndValidate(plugin: PluginProcess, configs: ResourceConfig[]): Promise<Set<string>> {
     console.info(chalk.cyan('Testing initialization...'))
     const initializeResult = await plugin.initialize();
 
@@ -224,11 +240,14 @@ export class PluginTester {
       }));
       throw new Error(`The following configs did not validate:\n ${JSON.stringify(invalidWithConfigs, null, 2)}`)
     }
+
+    return new Set(initializeResult.resourceDefinitions.map((rd) => rd.type));
   }
 
   private static async validateExampleAndDefaultConfigs(
     plugin: PluginProcess,
     configs: ResourceConfig[],
+    resourceTypes: Set<string>,
   ): Promise<void> {
     console.info(chalk.cyan('Validating examples and default config...'))
     const uniqueTypes = [...new Set(configs.map((c) => c.type))];
@@ -246,6 +265,13 @@ export class PluginTester {
       for (const [label, exampleConfigList] of exampleEntries) {
         for (const [idx, exampleConfig] of exampleConfigList.entries()) {
           const configLabel = `resource '${type}' ${label}[${idx}]`;
+          // Examples can include resources of other plugins (ex: installing a prerequisite): only this plugin can
+          // validate its own
+          if (!resourceTypes.has(exampleConfig.type as string)) {
+            console.info(chalk.gray(`Skipping ${configLabel}: '${exampleConfig.type}' is not a resource of this plugin`));
+            continue;
+          }
+
           await this.validateSingleExampleConfig(plugin, configLabel, exampleConfig, errors);
         }
       }
@@ -376,19 +402,16 @@ ${JSON.stringify(modifyPlans, null, 2)}`)
     }
   }
 
+  /** Copies of the configs, with names added when there are several of a type (the caller's configs are kept) */
   private static addNamesToConfigs(configs: ResourceConfig[]): ResourceConfig[] {
     const configsWithNames = new Array<ResourceConfig>();
 
     const typeSet = new Set(configs.map((c) => c.type));
     for (const type of typeSet) {
       const sameTypeConfigs = configs.filter((c) => c.type === type);
-      if (sameTypeConfigs.length > 1) {
-        sameTypeConfigs.forEach((c, idx) => {
-          c.name = c.name ?? idx.toString()
-        });
-      }
-
-      configsWithNames.push(...sameTypeConfigs);
+      configsWithNames.push(...sameTypeConfigs.map((c, idx) => (
+        sameTypeConfigs.length > 1 ? { ...c, name: c.name ?? idx.toString() } : { ...c }
+      )));
     }
 
     return configsWithNames;

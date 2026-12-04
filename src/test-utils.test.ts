@@ -48,7 +48,7 @@ describe('Test Utils tests', async () => {
     const process = mockChildProcess();
     const requestId = nanoid(6);
 
-    expect(async () => Promise.all([
+    await expect(async () => Promise.all([
       (async () => {
         await sleep(30);
         // Note that the response must end in _Response. In accordance to the message schema rules.
