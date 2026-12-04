@@ -3,6 +3,7 @@ import * as pty from 'node-pty';
 import stripAnsi from 'strip-ansi';
 
 import { Shell, ShellUtils } from './shell.js';
+import { TerminalLines } from './terminal-lines.js';
 
 export interface SpawnResult {
   status: SpawnStatus;
@@ -59,8 +60,22 @@ export function spawnSafe(cmd: string, options?: SpawnOptions): Promise<SpawnRes
       env
     });
 
+    // Shown as the lines a terminal would end up showing (sudo apt-get, brew: no line per spinner frame), except
+    // when the user types into the command (stdin): then the terminal gets the output as is
+    const lines = options?.stdin ? undefined : new TerminalLines();
+    const print = (text: string[]) => {
+      if (text.length > 0) {
+        process.stdout.write(text.map((line) => `${line}\n`).join(''));
+      }
+    };
+
     mPty.onData((data) => {
-      process.stdout.write(data);
+      if (lines) {
+        print(lines.push(data));
+      } else {
+        process.stdout.write(data);
+      }
+
       output.push(data.toString());
     })
 
@@ -75,6 +90,10 @@ export function spawnSafe(cmd: string, options?: SpawnOptions): Promise<SpawnRes
     }
 
     mPty.onExit((result) => {
+      if (lines) {
+        print([lines.flush()].filter(Boolean));
+      }
+
       if (options?.stdin) {
         process.stdin.off('data', stdinListener);
       }
