@@ -71,7 +71,7 @@ npx vitest --grep "pattern"
 3. Plugin processes request and may send request messages back (e.g., `COMMAND_REQUEST`)
 4. `PluginProcess` intercepts requests, executes via `spawnSafe()`, sends response
 5. Plugin completes and sends final response matching original `requestId`
-6. Plugins on plugin-core >= 2.3.0 send their stdout as `output { data }` messages (in order with the other messages): `PluginProcess` prints them. `command_started` / `command_finished` (no reply) are ignored
+6. Plugins on plugin-core >= 2.3.0 send their stdout as `output { data }` messages (in order with the other messages); older plugins write to the stdout pipe. `PluginProcess` prints both through `TerminalLines` (`src/terminal-lines.ts`, a copy of the CLI's): the lines a terminal would end up showing, so spinners and progress bars (brew, apt, npm, curl) print one line instead of one per redraw. The last line of a command without a newline is printed on `command_finished` (or when the plugin exits). `command_started` is ignored
 7. Errors (plugin-core >= 2.0 sends `{ errorType, message, data }`) reject with an `Error` of that message, with `errorType` and `data` on it
 
 ### Plugin Testing Pattern
