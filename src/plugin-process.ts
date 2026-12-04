@@ -7,8 +7,8 @@ import {
   ImportRequestData,
   ImportResponseData,
   InitializeResponseData,
-  IpcMessageSchema,
   IpcMessageV2,
+  IpcMessageV2Schema,
   MessageCmd,
   PlanRequestData,
   PlanResponseData,
@@ -27,7 +27,10 @@ const ajv = new Ajv.default({
   strict: true
 });
 
-const ipcMessageValidator = ajv.compile(IpcMessageSchema);
+const ipcMessageValidator = ajv.compile<IpcMessageV2>(IpcMessageV2Schema);
+
+/** Plugin → CLI, no reply: `{ data }`, the plugin's stdout (plugin-core >= 2.3.0 sends it over IPC, in order with the other messages) */
+export const OUTPUT_MESSAGE_CMD = 'output';
 const commandRequestValidator = ajv.compile(CommandRequestDataSchema);
 
 export class PluginProcess {
@@ -120,6 +123,16 @@ export class PluginProcess {
     cp.on('message', async (message) => {
       if (!ipcMessageValidator(message)) {
         throw new Error(`Invalid message from plugin. ${JSON.stringify(message, null, 2)}`);
+      }
+
+      // The plugin's command output. Other messages without a reply (command_started, command_finished) are ignored
+      if (message.cmd === OUTPUT_MESSAGE_CMD) {
+        const { data } = message.data as { data?: unknown };
+        if (typeof data === 'string') {
+          process.stdout.write(data);
+        }
+
+        return;
       }
 
       if (message.cmd === MessageCmd.COMMAND_REQUEST) {
