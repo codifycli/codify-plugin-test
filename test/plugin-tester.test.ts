@@ -119,7 +119,7 @@ describe('Plugin tester integration tests', () => {
   })
 
   it('Handles errors that are thrown', async () => {
-    expect(async () => plugin.plan({
+    await expect(async () => plugin.plan({
       core: {
         type: 'test',
       },
@@ -131,7 +131,7 @@ describe('Plugin tester integration tests', () => {
       },
       state: undefined,
       isStateful: false,
-    })).rejects.toThrowError(new Error('Prop D is included'));
+    })).rejects.toThrowError('Prop D is included');
   })
 
   it('Has helpers that can test a resource', async () => {
