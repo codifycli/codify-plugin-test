@@ -2,11 +2,13 @@ import {
   ApplyRequestData,
   CommandRequestData,
   CommandRequestDataSchema,
+  GetResourceInfoRequestData,
+  GetResourceInfoResponseData,
   ImportRequestData,
   ImportResponseData,
   InitializeResponseData,
-  IpcMessageSchema,
   IpcMessageV2,
+  IpcMessageV2Schema,
   MessageCmd,
   PlanRequestData,
   PlanResponseData,
@@ -19,13 +21,19 @@ import { ChildProcess, fork } from 'node:child_process';
 import path from 'node:path';
 
 import { spawnSafe } from './spawn.js';
+import { TerminalLines } from './terminal-lines.js';
 import { TestUtils } from './test-utils.js';
 
 const ajv = new Ajv.default({
   strict: true
 });
 
-const ipcMessageValidator = ajv.compile(IpcMessageSchema);
+const ipcMessageValidator = ajv.compile<IpcMessageV2>(IpcMessageV2Schema);
+
+/** Plugin → CLI, no reply: `{ data }`, the plugin's stdout (plugin-core >= 2.3.0 sends it over IPC, in order with the other messages) */
+export const OUTPUT_MESSAGE_CMD = 'output';
+/** Plugin → CLI, no reply: `{ id, exitCode }` (plugin-core >= 2.2.0) */
+export const COMMAND_FINISHED_MESSAGE_CMD = 'command_finished';
 const commandRequestValidator = ajv.compile(CommandRequestDataSchema);
 
 export class PluginProcess {
@@ -56,7 +64,11 @@ export class PluginProcess {
     )
 
     this.childProcess.stderr?.pipe(process.stderr);
-    this.childProcess.stdout?.pipe(process.stdout);
+    // Command output (older plugins write it to stdout): printed as the lines a terminal would end up showing, so
+    // spinners and progress bars don't flood the test logs with a line per redraw
+    this.childProcess.stdout?.setEncoding('utf8');
+    this.childProcess.stdout?.on('data', (data: string) => this.printOutput(data));
+    this.childProcess.on('exit', () => this.printLastLine());
 
     this.handleIncomingRequests(this.childProcess);
   }
@@ -101,6 +113,31 @@ export class PluginProcess {
     });
   }
 
+  async getResourceInfo(data: GetResourceInfoRequestData): Promise<GetResourceInfoResponseData> {
+    return TestUtils.sendMessageAndAwaitResponse(this.childProcess, {
+      cmd: 'getResourceInfo',
+      data,
+      requestId: nanoid(6),
+    });
+  }
+
+  private readonly output = new TerminalLines();
+
+  private printOutput(data: string): void {
+    const lines = this.output.push(data);
+    if (lines.length > 0) {
+      process.stdout.write(lines.map((line) => `${line}\n`).join(''));
+    }
+  }
+
+  /** The last line of a command when it doesn't end with a newline (a prompt, a progress bar) */
+  private printLastLine(): void {
+    const line = this.output.flush();
+    if (line) {
+      process.stdout.write(`${line}\n`);
+    }
+  }
+
   kill() {
     this.childProcess.kill();
   }
@@ -110,6 +147,21 @@ export class PluginProcess {
     cp.on('message', async (message) => {
       if (!ipcMessageValidator(message)) {
         throw new Error(`Invalid message from plugin. ${JSON.stringify(message, null, 2)}`);
+      }
+
+      // The plugin's command output (plugin-core >= 2.3.0). command_started is ignored
+      if (message.cmd === OUTPUT_MESSAGE_CMD) {
+        const { data } = message.data as { data?: unknown };
+        if (typeof data === 'string') {
+          this.printOutput(data);
+        }
+
+        return;
+      }
+
+      if (message.cmd === COMMAND_FINISHED_MESSAGE_CMD) {
+        this.printLastLine();
+        return;
       }
 
       if (message.cmd === MessageCmd.COMMAND_REQUEST) {

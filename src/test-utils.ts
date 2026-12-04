@@ -25,7 +25,10 @@ export const TestUtils = {
           if (response.status === MessageStatus.SUCCESS) {
             resolve(response.data)
           } else {
-            reject(new Error(String(response.data)))
+            const errData = response.data as { message?: string; errorType?: string; data?: unknown } | null;
+            const message = errData?.message ?? String(response.data);
+            const detail = errData?.data === null || errData?.data === undefined ? '' : `\nDetails: ${JSON.stringify(errData.data, null, 2)}`;
+            reject(new Error(`[${errData?.errorType ?? 'error'}] ${message}${detail}`))
           }
         }
       });
@@ -145,3 +148,16 @@ export const TestUtils = {
     return os.platform() === 'linux';
   },
 };
+
+/**
+ * Errors from plugins: plugin-core >= 2.0 sends `{ errorType, message, data? }` (PluginErrorData), older plugins a
+ * string. The structured data is kept on the error (`errorType`, `data`), ex: the plan of an apply validation error.
+ */
+function toError(data: unknown): Error {
+  if (data && typeof data === 'object' && typeof (data as { message?: unknown }).message === 'string') {
+    const { data: errorData, errorType, message } = data as { data?: unknown; errorType?: string; message: string };
+    return Object.assign(new Error(message), { data: errorData, errorType });
+  }
+
+  return new Error(String(data));
+}
