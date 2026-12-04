@@ -115,7 +115,7 @@ Tests automatically filter configs by OS:
 - **Node Version**: Requires Node 18+ (configured via `codify.json` for NVM)
 - **IPC Validation**: All messages validated against the IPC message V2 schema from `@codifycli/schemas` using AJV
 - **Security**: Plugins spawned without direct sudo access; must request via `COMMAND_REQUEST`
-- **PTY Support**: Uses `@homebridge/node-pty-prebuilt-multiarch` for interactive command execution
+- **PTY Support**: Uses `node-pty` for interactive command execution
 - **Shell History**: Commands run with `HISTORY_IGNORE` (bash) or `HISTIGNORE` (zsh) set
 
 ## Dependencies

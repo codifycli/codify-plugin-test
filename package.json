@@ -1,6 +1,6 @@
 {
   "name": "@codifycli/plugin-test",
-  "version": "1.1.0-beta5",
+  "version": "1.1.0-beta8",
   "description": "Testing framework for Codify plugins with complete lifecycle testing, IPC communication, and cross-platform support",
   "main": "dist/index.js",
   "typings": "dist/index.d.ts",
@@ -28,7 +28,7 @@
   },
   "dependencies": {
     "@codifycli/schemas": "1.8.1",
-    "@homebridge/node-pty-prebuilt-multiarch": "^0.13.1",
+    "node-pty": "1.2.0-beta.15",
     "ajv": "^8.18.0",
     "ajv-formats": "^3.0.1",
     "chalk": "^5.4.1",

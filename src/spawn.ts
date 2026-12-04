@@ -1,5 +1,5 @@
 import { SpawnStatus } from '@codifycli/schemas';
-import * as pty from '@homebridge/node-pty-prebuilt-multiarch';
+import * as pty from 'node-pty';
 import stripAnsi from 'strip-ansi';
 
 import { Shell, ShellUtils } from './shell.js';

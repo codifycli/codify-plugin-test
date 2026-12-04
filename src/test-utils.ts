@@ -25,7 +25,10 @@ export const TestUtils = {
           if (response.status === MessageStatus.SUCCESS) {
             resolve(response.data)
           } else {
-            reject(toError(response.data))
+            const errData = response.data as { message?: string; errorType?: string; data?: unknown } | null;
+            const message = errData?.message ?? String(response.data);
+            const detail = errData?.data === null || errData?.data === undefined ? '' : `\nDetails: ${JSON.stringify(errData.data, null, 2)}`;
+            reject(new Error(`[${errData?.errorType ?? 'error'}] ${message}${detail}`))
           }
         }
       });
