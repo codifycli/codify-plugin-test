@@ -255,7 +255,7 @@ export class PluginTester {
     const errors: string[] = [];
 
     for (const type of uniqueTypes) {
-      const { defaultConfig, exampleConfigs } = await plugin.getResourceInfo({ type });
+      const { defaultConfig, exampleConfigs } = (await plugin.getResourceInfo({ type })).registry ?? {};
 
       // Validate exampleConfigs — these should be fully valid configs
       const exampleEntries: Array<[string, Array<Record<string, unknown>>]> = [];
