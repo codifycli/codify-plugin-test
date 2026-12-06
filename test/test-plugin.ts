@@ -48,10 +48,12 @@ export class TestResource extends Resource<TestConfig> {
       id: 'test',
       operatingSystems: [OS.Linux, OS.Darwin],
       allowMultiple: true,
-      defaultConfig,
-      exampleConfigs: {
-        example1,
-        example2
+      registry: {
+        defaultConfig,
+        exampleConfigs: {
+          example1,
+          example2
+        }
       }
     };
   }
@@ -83,9 +85,11 @@ export class TestResource2 extends Resource<TestConfig2> {
       parameterSettings: {
         propB: { type: 'array' }
       },
-      exampleConfigs: {
-        example1,
-        example2
+      registry: {
+        exampleConfigs: {
+          example1,
+          example2
+        }
       }
     };
   }
@@ -234,6 +238,34 @@ export class TestDestroyResource2 extends TestDestroyResource {
   }
 }
 
+// Its example doesn't match its schema: full tests of it must fail
+export class InvalidExampleResource extends Resource<TestConfig> {
+  getSettings(): ResourceSettings<TestConfig> {
+    return {
+      id: 'test-invalid-example',
+      operatingSystems: [OS.Linux, OS.Darwin],
+      schema: {
+        type: 'object',
+        properties: { propA: { type: 'string' } },
+        additionalProperties: false,
+      },
+      registry: {
+        exampleConfigs: {
+          example1: { title: 'Invalid example', configs: [{ type: 'test-invalid-example', propA: 5 }] },
+        },
+      },
+    };
+  }
+
+  async refresh(): Promise<Partial<TestConfig> | null> {
+    return { propA: 'a' };
+  }
+
+  async create(): Promise<void> {}
+
+  async destroy(): Promise<void> {}
+}
+
 runPlugin(Plugin.create(
   'default',
   [
@@ -244,5 +276,6 @@ runPlugin(Plugin.create(
     new TestDestroyResource(),
     new TestDestroyResource2(),
     new WindowsOnlyResource(),
+    new InvalidExampleResource(),
   ]
 ));

@@ -152,6 +152,15 @@ describe('Plugin tester integration tests', () => {
     });
   })
 
+  it('Validates the example configs of the tested types', async () => {
+    await expect(PluginTester.fullTest(pluginPath, [{
+      type: 'test-invalid-example',
+      propA: 'a',
+    }], {
+      skipUninstall: true,
+    })).rejects.toThrow(/exampleConfigs\.example1\[0\] failed validation/);
+  })
+
   it('Full test supports plan assertions to ensure the generated plan is correct', async () => {
     // No expect needed here. This passes if it doesn't throw.
     await PluginTester.fullTest(pluginPath, [{

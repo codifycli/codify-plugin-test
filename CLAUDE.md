@@ -43,7 +43,7 @@ npx vitest --grep "pattern"
 - Automatically filters configs (and `prerequisites`, `testModify.modifiedConfigs`) by `os` and `distro`, like the CLI
 - Uninstall runs even when a phase fails (the test's error is kept; `validateDestroy` only runs for passing tests)
 - Handles multiple configs by adding unique names (to copies: the caller's configs aren't changed)
-- Validates the `exampleConfigs` of the tested types; example resources of other plugins are skipped
+- Validates the `registry.exampleConfigs` of the tested types (needs plugins built with plugin-core >= 3.0, `@codifycli/schemas` 2.0); example resources of other plugins are skipped
 
 **PluginProcess** (`src/plugin-process.ts`)
 - Manages individual plugin process lifecycle

@@ -1,6 +1,6 @@
 {
   "name": "@codifycli/plugin-test",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "description": "Testing framework for Codify plugins with complete lifecycle testing, IPC communication, and cross-platform support",
   "main": "dist/index.js",
   "typings": "dist/index.d.ts",
@@ -27,8 +27,7 @@
     "prepublishOnly": "tsc"
   },
   "dependencies": {
-    "@codifycli/schemas": "1.8.1",
-    "node-pty": "1.2.0-beta.15",
+    "@codifycli/schemas": "2.0.0",
     "ajv": "^8.18.0",
     "ajv-formats": "^3.0.1",
     "chalk": "^5.4.1",
@@ -36,10 +35,11 @@
     "lodash.matches": "^4.6.0",
     "lodash.unionby": "^4.8.0",
     "nanoid": "^5.0.9",
+    "node-pty": "1.2.0-beta.15",
     "strip-ansi": "^7.1.2"
   },
   "devDependencies": {
-    "@codifycli/plugin-core": "2.3.0",
+    "@codifycli/plugin-core": "3.0.0",
     "@oclif/prettier-config": "^0.2.1",
     "@types/debug": "^4.1.12",
     "@types/lodash.differencewith": "^4.5.9",
