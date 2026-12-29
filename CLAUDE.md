@@ -31,6 +31,12 @@ To run tests matching a pattern:
 npx vitest --grep "pattern"
 ```
 
+## Releasing
+
+Bump `version` in `package.json` and `package-lock.json` in the pull request. Merging to main publishes a
+version that isn't on npm yet (`.github/workflows/publish.yaml`, tests first) and tags the commit `v<version>`; without a
+bump nothing is published. Betas: run "Publish to npm" by hand on the branch.
+
 ## Architecture
 
 ### Core Components
